@@ -54,7 +54,7 @@ struct ContentView: View {
             Divider()
 
             footerView
-                .padding(.vertical, 8)
+                .padding(.vertical, 6)
                 .padding(.horizontal, 16)
                 .background(Color(NSColor.controlBackgroundColor))
         }
@@ -247,14 +247,6 @@ struct ContentView: View {
             tabButton(.history, "历史", "clock.arrow.circlepath", clipboardManager.historyTotalCount)
             tabButton(.favorites, "收藏", "star", clipboardManager.favoriteTotalCount)
             Spacer()
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(monitoringEnabled ? Color.green : Color.orange)
-                    .frame(width: 6, height: 6)
-                Text(monitoringEnabled ? "记录中" : "已暂停")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
         .padding(.horizontal, 18)
     }
@@ -287,24 +279,40 @@ struct ContentView: View {
 
     private var headerView: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
+            HStack(spacing: 9) {
+                Button("聚焦搜索", systemImage: "magnifyingglass") { searchFocused = true }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .help("搜索")
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(searchFocused ? Color.accentColor : Color.secondary)
                 TextField(selectedTab == .history ? "搜索历史" : "搜索收藏", text: $searchText)
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
                 if !searchText.isEmpty {
-                    Button("清除搜索", systemImage: "xmark.circle.fill") { searchText = "" }
+                    Button("清除搜索", systemImage: "xmark.circle.fill") {
+                        searchText = ""
+                        searchFocused = true
+                    }
+                    .foregroundStyle(.secondary)
+                } else if !searchFocused {
+                    Text("⌘F")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
                 }
             }
             .padding(.horizontal, 11)
-            .frame(height: 34)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+            .frame(height: 38)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
             .overlay {
-                RoundedRectangle(cornerRadius: 9)
-                    .strokeBorder(searchFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.12))
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(searchFocused ? Color.accentColor.opacity(0.8) : Color.primary.opacity(0.13),
+                                  lineWidth: searchFocused ? 1.5 : 1)
                     .allowsHitTesting(false)
             }
+            .shadow(color: Color.accentColor.opacity(searchFocused ? 0.14 : 0), radius: 4)
             .onTapGesture { searchFocused = true }
 
             Button("窗口置顶", systemImage: windowAlwaysOnTop ? "pin.fill" : "pin") {
@@ -362,7 +370,7 @@ struct ContentView: View {
                                 }
                             )
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                             .id(item.id)  // 为每个项目添加 id 用于滚动定位
                         }
                         if clipboardManager.hasMoreHistory {
@@ -450,10 +458,14 @@ struct ContentView: View {
 
     private var footerView: some View {
         HStack(spacing: 6) {
-            Image(systemName: "cursorarrow.click")
-            Text("点击复制")
-            Text("·")
-            Text("悬停预览")
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(monitoringEnabled ? Color.green : Color.orange)
+                    .frame(width: 6, height: 6)
+                Text(monitoringEnabled ? "记录中" : "已暂停")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
             Text(hotkeyDisplayString)
                 .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -532,7 +544,7 @@ struct ContentView: View {
                                     }
                                 )
                                 .listRowSeparator(.hidden)
-                                .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                                 .id(item.id)
                             }
                             if clipboardManager.hasMoreFavorites {
@@ -875,7 +887,13 @@ private struct RecordIcon: View {
         case .image: return ("photo", .green)
         case .text:
             let prefix = (item.textContent ?? "").prefix(80).trimmingCharacters(in: .whitespacesAndNewlines)
+            if prefix.hasPrefix("/") || prefix.hasPrefix("~/") { return ("folder", .orange) }
+            if prefix.hasPrefix("mailto:") { return ("envelope", .indigo) }
             if prefix.contains("://") || prefix.hasPrefix("www.") { return ("link", .teal) }
+            if prefix.hasPrefix("git ") || prefix.hasPrefix("$ ") || prefix.hasPrefix("npm ") {
+                return ("terminal", .green)
+            }
+            if prefix.hasPrefix("# ") || prefix.hasPrefix("## ") { return ("number", .pink) }
             if ["func ", "let ", "class ", "import ", "const ", "def ", "#!"].contains(where: prefix.hasPrefix) {
                 return ("chevron.left.forwardslash.chevron.right", .purple)
             }
@@ -966,22 +984,27 @@ private struct RecordRow<Actions: View>: View {
                                 .help(item.timestamp.formatted())
                         }
                     }
-                    .font(.system(size: 12).monospacedDigit())
+                    .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
                 }
             }
             .frame(width: 76, alignment: .trailing)
         }
-        .padding(.horizontal, 8)
-        .background(isSelected ? Color.blue.opacity(0.14) :
-                        (hovered ? Color.primary.opacity(0.06) : .clear),
-                    in: RoundedRectangle(cornerRadius: 8))
-        .overlay(alignment: .leading) {
-            if isSelected {
-                Capsule().fill(.blue).frame(width: 3, height: 18)
-            }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 3)
+        .background {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(isSelected ? Color.accentColor.opacity(0.12)
+                      : Color.primary.opacity(hovered ? 0.07 : 0.02))
         }
-        .contentShape(Rectangle())
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(isSelected ? Color.accentColor.opacity(0.85)
+                              : Color.primary.opacity(hovered ? 0.26 : 0.14),
+                              lineWidth: isSelected ? 1.25 : 1)
+                .allowsHitTesting(false)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 10))
         .onHover {
             hovered = $0
             onHover($0 ? item : nil)
