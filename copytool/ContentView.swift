@@ -4,6 +4,7 @@ import ImageIO
 
 struct ContentView: View {
     @ObservedObject private var clipboardManager = ClipboardManager.shared
+    @FocusState private var searchFocused: Bool
     @State private var searchText = ""
     @State private var selectedItemID: UUID?
     @State private var hoverItem: HistoryItem?
@@ -38,13 +39,10 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerView
-                .padding(.vertical, 8)
-                .padding(.horizontal, 16)
-                .background(Color(NSColor.controlBackgroundColor))
-
-            Divider()
-
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
             tabNavigationView
+            Divider()
 
             // 根据选中的 tab 显示相应内容
             if selectedTab == .history {
@@ -245,29 +243,69 @@ struct ContentView: View {
     }
 
     private var tabNavigationView: some View {
-        Picker("记录范围", selection: $selectedTab) {
-            Text("历史  \(clipboardManager.historyTotalCount)").tag(Tab.history)
-            Text("收藏  \(clipboardManager.favoriteTotalCount)").tag(Tab.favorites)
+        HStack(spacing: 22) {
+            tabButton(.history, "历史", "clock.arrow.circlepath", clipboardManager.historyTotalCount)
+            tabButton(.favorites, "收藏", "star", clipboardManager.favoriteTotalCount)
+            Spacer()
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(monitoringEnabled ? Color.green : Color.orange)
+                    .frame(width: 6, height: 6)
+                Text(monitoringEnabled ? "记录中" : "已暂停")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 18)
+    }
+
+    private func tabButton(_ tab: Tab, _ title: String, _ symbol: String, _ count: Int) -> some View {
+        let active = selectedTab == tab
+        return Button {
+            selectedTab = tab
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                Text(title)
+                Text(String(count))
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(.primary.opacity(active ? 0.13 : 0.06), in: Capsule())
+            }
+            .font(.system(size: 13, weight: active ? .semibold : .regular))
+            .foregroundStyle(active ? Color.accentColor : Color.secondary)
+            .frame(height: 38)
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                if active { Capsule().fill(Color.accentColor).frame(height: 2) }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private var headerView: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(searchFocused ? Color.accentColor : Color.secondary)
                 TextField(selectedTab == .history ? "搜索历史" : "搜索收藏", text: $searchText)
                     .textFieldStyle(.plain)
+                    .focused($searchFocused)
                 if !searchText.isEmpty {
                     Button("清除搜索", systemImage: "xmark.circle.fill") { searchText = "" }
                 }
             }
-            .padding(.horizontal, 9)
-            .frame(height: 30)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 11)
+            .frame(height: 34)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(searchFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.12))
+                    .allowsHitTesting(false)
+            }
+            .onTapGesture { searchFocused = true }
 
             Button("窗口置顶", systemImage: windowAlwaysOnTop ? "pin.fill" : "pin") {
                 SettingsManager.shared.windowAlwaysOnTop.toggle()
@@ -278,6 +316,7 @@ struct ContentView: View {
             Button("设置", systemImage: "gearshape", action: showSettingsWindow)
                 .help("设置")
         }
+        .font(.system(size: 14))
         .labelStyle(.iconOnly)
         .buttonStyle(.plain)
     }
@@ -411,11 +450,18 @@ struct ContentView: View {
 
     private var footerView: some View {
         HStack(spacing: 6) {
-            Image(systemName: monitoringEnabled ? "doc.on.doc" : "pause.circle.fill")
-                .foregroundStyle(monitoringEnabled ? Color.secondary : Color.orange)
-            Text(monitoringEnabled ? "点击复制 · 悬停预览" : "已暂停记录")
+            Image(systemName: "cursorarrow.click")
+            Text("点击复制")
+            Text("·")
+            Text("悬停预览")
             Spacer()
-            Text(hotkeyDisplayString).help("显示或隐藏剪贴板")
+            Text(hotkeyDisplayString)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                .help("显示或隐藏剪贴板")
+            Divider().frame(height: 13).padding(.horizontal, 3)
             Menu("更多", systemImage: "ellipsis.circle") {
                 Button("清空历史和收藏…", systemImage: "trash", role: .destructive) {
                     isShowingClearConfirmation = true
@@ -823,33 +869,33 @@ private struct RecordIcon: View {
     let item: HistoryItem
     @State private var thumbnail: CGImage?
 
-    private var textSymbol: String {
-        let prefix = (item.textContent ?? "").prefix(80).trimmingCharacters(in: .whitespacesAndNewlines)
-        if prefix.contains("://") || prefix.hasPrefix("www.") { return "link" }
-        if ["func ", "let ", "class ", "import ", "const ", "def ", "#!"].contains(where: prefix.hasPrefix) {
-            return "chevron.left.forwardslash.chevron.right"
+    private var style: (symbol: String, tint: Color) {
+        switch item.contentType {
+        case .file: return (item.fileIconSystemName, .orange)
+        case .image: return ("photo", .green)
+        case .text:
+            let prefix = (item.textContent ?? "").prefix(80).trimmingCharacters(in: .whitespacesAndNewlines)
+            if prefix.contains("://") || prefix.hasPrefix("www.") { return ("link", .teal) }
+            if ["func ", "let ", "class ", "import ", "const ", "def ", "#!"].contains(where: prefix.hasPrefix) {
+                return ("chevron.left.forwardslash.chevron.right", .purple)
+            }
+            return ("doc.text", .blue)
         }
-        return "doc.text"
     }
 
     var body: some View {
+        let icon = style
         Group {
-            switch item.contentType {
-            case .text:
-                Image(systemName: textSymbol).foregroundStyle(.blue)
-            case .file:
-                Image(systemName: item.fileIconSystemName).foregroundStyle(.orange)
-            case .image:
-                if let thumbnail {
-                    Image(decorative: thumbnail, scale: 2).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "photo").foregroundStyle(.green)
-                }
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 2).resizable().scaledToFill()
+            } else {
+                Image(systemName: icon.symbol).foregroundStyle(icon.tint)
             }
         }
-        .font(.system(size: 15))
+        .font(.system(size: 14, weight: .medium))
         .frame(width: 28, height: 28)
-        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .background(icon.tint.opacity(0.13))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
         .task(id: item.id) {
             guard item.contentType == .image, thumbnail == nil else { return }
             let record = item
@@ -876,10 +922,18 @@ private struct RecordRow<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
     @State private var hovered = false
 
+    private func relativeTime(at date: Date) -> String {
+        let minutes = Int(date.timeIntervalSince(item.timestamp) / 60)
+        if minutes < 1 { return "刚刚" }
+        if minutes < 60 { return "\(minutes) 分钟前" }
+        if minutes < 1440 { return "\(minutes / 60) 小时前" }
+        return item.timestamp.formatted(.dateTime.month().day())
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Button(action: onCopy) {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     RecordIcon(item: item)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.displayText)
@@ -906,19 +960,27 @@ private struct RecordRow<Actions: View>: View {
                         if item.isFavorite && category == nil {
                             Image(systemName: "star.fill").foregroundStyle(.yellow)
                         }
-                        Text(item.timestamp, style: .relative).lineLimit(1)
+                        TimelineView(.everyMinute) { _ in
+                            Text(relativeTime(at: .now))
+                                .lineLimit(1)
+                                .help(item.timestamp.formatted())
+                        }
                     }
-                    .font(.caption)
+                    .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .allowsHitTesting(false)
                 }
             }
-            .frame(width: 84, alignment: .trailing)
+            .frame(width: 76, alignment: .trailing)
         }
         .padding(.horizontal, 8)
-        .background(isSelected ? Color.accentColor.opacity(0.15) :
+        .background(isSelected ? Color.blue.opacity(0.14) :
                         (hovered ? Color.primary.opacity(0.06) : .clear),
-                    in: RoundedRectangle(cornerRadius: 7))
+                    in: RoundedRectangle(cornerRadius: 8))
+        .overlay(alignment: .leading) {
+            if isSelected {
+                Capsule().fill(.blue).frame(width: 3, height: 18)
+            }
+        }
         .contentShape(Rectangle())
         .onHover {
             hovered = $0
@@ -955,8 +1017,7 @@ struct HistoryItemView: View {
                 .font(.system(size: 12))
                 .foregroundColor(item.isFavorite ? .yellow : .secondary)
                 .padding(6)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(4)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(PlainButtonStyle())
     }
@@ -969,8 +1030,7 @@ struct HistoryItemView: View {
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)
                 .padding(6)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(4)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(PlainButtonStyle())
     }
@@ -1034,8 +1094,7 @@ struct FavoriteItemView: View {
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)
                 .padding(6)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(4)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -1050,8 +1109,7 @@ struct FavoriteItemView: View {
                 .font(.system(size: 12))
                 .foregroundColor(.yellow)
                 .padding(6)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(4)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(PlainButtonStyle())
     }
