@@ -18,6 +18,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var eventTapCheckTimer: Timer?  // EventTap 状态检查定时器
     private var isProcessingHotkey = false  // 防止快捷键重复触发
     private var isPreparingTermination = false
+    var isRecordingHotkey = false           // 录制新快捷键时暂停全局拦截
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -213,6 +214,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func handleLocalKeyDown(event: NSEvent) -> NSEvent? {
         // 注意：如果有 EventTap 正在工作（辅助功能权限已授予），本地事件监听会被禁用
         // 这样可以防止重复触发 togglePanel()
+        guard !isRecordingHotkey else {
+            return event
+        }
+
         guard eventTap == nil else {
             return event // EventTap 已在处理，本地事件监听不处理
         }
@@ -242,6 +247,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 处理本地 keyUp 事件
     private func handleLocalKeyUp(event: NSEvent) -> NSEvent? {
+        guard !isRecordingHotkey else { return event }
         let settings = SettingsManager.shared
         let hotkey = settings.hotkey
 
@@ -360,8 +366,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return Unmanaged.passUnretained(event)
         }
 
-        // 检查是否正在处理快捷键
-        guard !isProcessingHotkey else {
+        // 检查是否正在处理或录制快捷键
+        guard !isProcessingHotkey, !isRecordingHotkey else {
             return Unmanaged.passUnretained(event)
         }
 
@@ -410,14 +416,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
             // 初始化窗口时添加 resizable 样式，让内容更好地适应
             let settingsWindow = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 400, height: 550),
+                contentRect: NSRect(x: 0, y: 0, width: 440, height: 580),
                 styleMask: [.titled, .closable, .resizable],
                 backing: .buffered,
                 defer: false
             )
 
-            settingsWindow.minSize = NSSize(width: 400, height: 550)
-            settingsWindow.maxSize = NSSize(width: 500, height: 620)
+            settingsWindow.minSize = NSSize(width: 420, height: 500)
+            settingsWindow.maxSize = NSSize(width: 540, height: 700)
             settingsWindow.center()
             settingsWindow.isReleasedWhenClosed = false
             settingsWindow.level = .normal // 设置为普通层级，不一直置顶
@@ -483,15 +489,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
             restoreWindowState(window: mainWindow)
 
-            let minSize = NSSize(width: 400, height: 400)
-            let savedWidth = UserDefaults.standard.double(forKey: "mainWindowWidth")
-            let savedHeight = UserDefaults.standard.double(forKey: "mainWindowHeight")
-            if savedWidth > 0 && savedHeight > 0 {
-                var frame = mainWindow.frame
-                frame.size = NSSize(width: max(savedWidth, minSize.width), height: max(savedHeight, minSize.height))
-                mainWindow.setFrame(frame, display: true, animate: false)
-            }
-
             // 应用正确的层级
             if SettingsManager.shared.windowAlwaysOnTop {
                 mainWindow.level = .floating
@@ -524,9 +521,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 保存窗口位置
         UserDefaults.standard.set(origin.x, forKey: "mainWindowX")
         UserDefaults.standard.set(origin.y, forKey: "mainWindowY")
-
-        // 立即同步
-        UserDefaults.standard.synchronize()
     }
 
     /// 恢复窗口状态（大小和位置）
@@ -540,27 +534,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let windowSize = savedWidth > 0 && savedHeight > 0 ? NSSize(width: max(savedWidth, minSize.width), height: max(savedHeight, minSize.height)) : defaultSize
 
         // 读取保存的窗口位置
-        let savedX = UserDefaults.standard.double(forKey: "mainWindowX")
-        let savedY = UserDefaults.standard.double(forKey: "mainWindowY")
-        let hasSavedPosition = savedX != 0 || savedY != 0
+        let hasSavedPosition = UserDefaults.standard.object(forKey: "mainWindowX") != nil
+            && UserDefaults.standard.object(forKey: "mainWindowY") != nil
 
-        // 直接创建完整的 frame
-        var newFrame = NSRect(x: 0, y: 0, width: windowSize.width, height: windowSize.height)
-
+        var newFrame = NSRect(origin: .zero, size: windowSize)
         if hasSavedPosition {
+            let savedX = UserDefaults.standard.double(forKey: "mainWindowX")
+            let savedY = UserDefaults.standard.double(forKey: "mainWindowY")
             newFrame.origin = NSPoint(x: savedX, y: savedY)
-        } else {
-            // 如果没有保存的位置，居中显示
-            newFrame.origin = window.screen?.visibleFrame.origin ?? NSPoint(x: 0, y: 0)
+            // 防止拔掉外接显示器后窗口恢复到不可见区域
+            let isVisibleOnAnyScreen = NSScreen.screens.contains { screen in
+                let intersection = screen.visibleFrame.intersection(newFrame)
+                return !intersection.isNull && intersection.width >= 100 && intersection.height >= 100
+            }
+            if isVisibleOnAnyScreen {
+                window.setFrame(newFrame, display: true, animate: false)
+                return
+            }
         }
 
-        // 使用 setFrame 方法直接设置完整的 frame
         window.setFrame(newFrame, display: true, animate: false)
-
-        // 如果是第一次显示且没有保存位置，则居中显示
-        if !hasSavedPosition {
-            window.center()
-        }
+        window.center()
     }
 
     /// 处理设置更改事件

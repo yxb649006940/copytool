@@ -15,6 +15,14 @@ struct FavoriteCategory: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var name: String
     let createdAt: Date
+
+    nonisolated static func isValidName(_ name: String) -> Bool {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmedName.isEmpty
+            && !["默认", "全部"].contains(where: {
+                $0.caseInsensitiveCompare(trimmedName) == .orderedSame
+            })
+    }
 }
 
 /// 剪贴板历史项模型
@@ -134,27 +142,39 @@ struct HistoryItem: Identifiable, Codable, Equatable, Sendable {
     /// 便捷初始化方法 - 用于图片内容
     /// - Parameter image: 图片对象
     init(image: NSImage) {
+        let encodedData = image.tiffRepresentation.flatMap { Self.encodeImageData(from: $0) } ?? image.tiffRepresentation
+        self.init(encodedImageData: encodedData)
+    }
+
+    /// 后台编码完成后用于创建图片历史项，避免在主线程执行编码和哈希。
+    nonisolated init(encodedImageData: Data?) {
         self.id = UUID()
         self.contentType = .image
         self.textContent = nil
-        // 使用 JPEG 压缩图片，质量设置为 0.6 以平衡质量和内存占用
-        let encodedData: Data?
-        if let tiffData = image.tiffRepresentation,
-           let bitmap = NSBitmapImageRep(data: tiffData),
-           let jpegData = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.6]) {
-            encodedData = jpegData
-        } else {
-            encodedData = image.tiffRepresentation
-        }
-        self.imageData = encodedData
+        self.imageData = encodedImageData
         self.imageFileURL = nil
-        self.imageDigest = encodedData.map { Self.imageDigest(for: $0) }
+        self.imageDigest = encodedImageData.map { Self.imageDigest(for: $0) }
         self.fileName = nil
         self.fileURL = nil
         self.fileURLs = nil
         self.timestamp = Date()
         self.isFavorite = false
         self.favoriteCategoryID = nil
+    }
+
+    /// 将原始图片数据编码为适合存储的格式（含透明通道保留 PNG，否则使用 JPEG 压缩）。
+    nonisolated static func encodeImageData(from rawData: Data) -> Data? {
+        guard let bitmap = NSBitmapImageRep(data: rawData) else {
+            return rawData
+        }
+        if bitmap.hasAlpha,
+           let pngData = bitmap.representation(using: .png, properties: [:]) {
+            return pngData
+        }
+        if let jpegData = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.75]) {
+            return jpegData
+        }
+        return rawData
     }
 
     /// 便捷初始化方法 - 用于文件内容
@@ -258,10 +278,58 @@ struct HistoryItem: Identifiable, Codable, Equatable, Sendable {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    nonisolated static let imageFileExtensions: Set<String> = [
+        "jpg", "jpeg", "png", "gif", "bmp", "tiff", "tif", "webp", "heic"
+    ]
+
     /// 返回当前历史项中所有有效的文件 URL。
     nonisolated var resolvedFileURLs: [URL] {
         let values = fileURLs ?? fileURL.map { [$0] } ?? []
         return values.compactMap(URL.init(string:))
+    }
+
+    /// 是否为单张图片文件（用于预览和图标判断）。
+    nonisolated var isImageFile: Bool {
+        guard contentType == .file,
+              resolvedFileURLs.count == 1,
+              let fileName else {
+            return false
+        }
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        return Self.imageFileExtensions.contains(ext)
+    }
+
+    /// 文件类型的 SF Symbol 图标名。
+    var fileIconSystemName: String {
+        if resolvedFileURLs.count > 1 {
+            return "doc.on.doc.fill"
+        }
+        guard let name = fileName else {
+            return "doc.fill"
+        }
+        let ext = (name as NSString).pathExtension.lowercased()
+        if Self.imageFileExtensions.contains(ext) {
+            return "photo.fill"
+        }
+        if ["swift", "java", "py", "js", "ts", "tsx", "jsx", "html", "htm", "css", "php", "rb", "go", "c", "cpp", "h", "json", "yaml", "yml", "sh"].contains(ext) {
+            return "chevron.left.forwardslash.chevron.right"
+        }
+        if ["pdf", "doc", "docx", "txt", "rtf", "md"].contains(ext) {
+            return "doc.fill"
+        }
+        if ["zip", "rar", "7z", "tar", "gz", "dmg"].contains(ext) {
+            return "doc.zipper"
+        }
+        if ["mp4", "mov", "avi", "mkv", "flv"].contains(ext) {
+            return "video.fill"
+        }
+        if ["mp3", "wav", "aac", "m4a", "flac"].contains(ext) {
+            return "music.note"
+        }
+        if ext.isEmpty || ["folder", "dir"].contains(ext) {
+            return "folder.fill"
+        }
+        return "doc.fill"
     }
 
     /// 搜索使用完整内容，不受列表摘要的 50 字符限制。

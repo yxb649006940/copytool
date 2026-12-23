@@ -76,6 +76,14 @@ actor HistoryStore {
     private let legacyHistoryFileURL: URL
     private let testEncryptionKey: SymmetricKey?
     private let migratesUserDefaults: Bool
+    private var cachedDatabase: OpaquePointer?
+    private var didCheckLegacyMigration = false
+
+    deinit {
+        if let cachedDatabase {
+            sqlite3_close(cachedDatabase)
+        }
+    }
 
     init(
         appDirectory: URL? = nil,
@@ -99,8 +107,7 @@ actor HistoryStore {
 
     func bootstrap(pageSize: Int, expiredBefore: Date?) -> BootstrapResult {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
 
             let migrated = try migrateLegacyDataIfNeeded(database)
             if let expiredBefore {
@@ -132,8 +139,7 @@ actor HistoryStore {
         searchText: String
     ) -> Page {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             return try loadPage(
                 .favorites,
                 offset: offset,
@@ -155,8 +161,7 @@ actor HistoryStore {
         searchText: String
     ) -> Page {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             _ = try migrateLegacyDataIfNeeded(database)
             return try loadPage(collection, offset: offset, limit: limit, searchText: searchText, database: database)
         } catch {
@@ -167,8 +172,7 @@ actor HistoryStore {
 
     func counts() -> Counts {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             _ = try migrateLegacyDataIfNeeded(database)
             return Counts(
                 history: try scalarInt("SELECT COUNT(*) FROM history_items", database: database),
@@ -186,8 +190,7 @@ actor HistoryStore {
     /// 新增或更新单条记录，返回释放了内存图片的可展示模型。
     func upsert(_ item: HistoryItem) -> HistoryItem? {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             _ = try migrateLegacyDataIfNeeded(database)
             return try upsert(item, database: database)
         } catch {
@@ -198,8 +201,7 @@ actor HistoryStore {
 
     func setFavorite(id: UUID, isFavorite: Bool, categoryID: UUID? = nil) {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             try execute(
                 "UPDATE history_items SET is_favorite = ?, favorite_category_id = ? WHERE id = ?",
                 database: database,
@@ -216,8 +218,7 @@ actor HistoryStore {
 
     func loadCategories() -> [FavoriteCategory] {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             return try loadCategories(database: database)
         } catch {
             print("SQLite 读取收藏分类失败: \(error)")
@@ -227,12 +228,9 @@ actor HistoryStore {
 
     func createCategory(name: String) -> FavoriteCategory? {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty,
-              !["默认", "全部"].contains(where: { $0.caseInsensitiveCompare(trimmedName) == .orderedSame })
-        else { return nil }
+        guard FavoriteCategory.isValidName(trimmedName) else { return nil }
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             let category = FavoriteCategory(id: UUID(), name: trimmedName, createdAt: Date())
             try execute(
                 "INSERT INTO favorite_categories(id, name, created_at) VALUES(?, ?, ?)",
@@ -252,14 +250,9 @@ actor HistoryStore {
 
     func renameCategory(id: UUID, name: String) -> Bool {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty,
-              !["默认", "全部"].contains(where: {
-                  $0.caseInsensitiveCompare(trimmedName) == .orderedSame
-              })
-        else { return false }
+        guard FavoriteCategory.isValidName(trimmedName) else { return false }
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             try execute(
                 "UPDATE favorite_categories SET name = ? WHERE id = ?",
                 database: database,
@@ -275,8 +268,7 @@ actor HistoryStore {
     /// 删除分类时保留收藏，并将其中内容移回默认分类。
     func deleteCategory(id: UUID) -> Bool {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             try execute("BEGIN IMMEDIATE TRANSACTION", database: database)
             do {
                 try execute(
@@ -304,8 +296,7 @@ actor HistoryStore {
 
     func moveFavorite(id: UUID, categoryID: UUID?) {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             try execute(
                 "UPDATE history_items SET favorite_category_id = ? WHERE id = ? AND is_favorite = 1",
                 database: database,
@@ -321,8 +312,7 @@ actor HistoryStore {
 
     func delete(id: UUID) {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             let imageFileName = try imageFileName(for: id, database: database)
             try execute(
                 "DELETE FROM history_items WHERE id = ?",
@@ -337,8 +327,7 @@ actor HistoryStore {
 
     func deleteAll() {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             try execute("DELETE FROM history_items", database: database)
             if fileManager.fileExists(atPath: imagesDirectory.path) {
                 try? fileManager.removeItem(at: imagesDirectory)
@@ -351,9 +340,9 @@ actor HistoryStore {
 
     func deleteExpired(before date: Date) {
         do {
-            let database = try openDatabase()
-            defer { sqlite3_close(database) }
+            let database = try ensureDatabase()
             try deleteExpiredItems(before: date, database: database)
+            cleanupOrphanedImages(database: database)
         } catch {
             print("SQLite 清理过期记录失败: \(error)")
         }
@@ -367,6 +356,15 @@ actor HistoryStore {
         case text(String)
         case blob(Data)
         case null
+    }
+
+    private func ensureDatabase() throws -> OpaquePointer {
+        if let cachedDatabase {
+            return cachedDatabase
+        }
+        let database = try openDatabase()
+        cachedDatabase = database
+        return database
     }
 
     private func openDatabase() throws -> OpaquePointer {
@@ -687,7 +685,9 @@ actor HistoryStore {
     // MARK: - Legacy migration
 
     private func migrateLegacyDataIfNeeded(_ database: OpaquePointer) throws -> Bool {
+        guard !didCheckLegacyMigration else { return false }
         guard try metadataValue(for: "legacy_migration_completed", database: database) != "1" else {
+            didCheckLegacyMigration = true
             return false
         }
 
@@ -716,6 +716,7 @@ actor HistoryStore {
             UserDefaults.standard.removeObject(forKey: "favoriteHistory")
         }
         cleanupOrphanedImages(database: database)
+        didCheckLegacyMigration = true
         return !legacyItems.isEmpty
     }
 

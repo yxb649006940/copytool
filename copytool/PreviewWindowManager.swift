@@ -28,7 +28,7 @@ class PreviewWindowManager {
         // 文本、图片以及单张图片文件可显示预览。
         let shouldShowPreview = item.contentType == .text ||
                                  item.contentType == .image ||
-                                 isImageFileItem(item)
+                                 item.isImageFile
 
         guard shouldShowPreview else {
             hidePreview()
@@ -53,17 +53,6 @@ class PreviewWindowManager {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: task)
     }
 
-    /// 检查是否是图片文件类型
-    /// - Parameter item: 历史项目
-    /// - Returns: 是否是图片文件类型
-    private func isImageFileItem(_ item: HistoryItem) -> Bool {
-        guard item.contentType == .file, let fileName = item.fileName else {
-            return false
-        }
-        let imageExtensions = ["jpg", "jpeg", "png", "gif", "bmp", "tiff", "webp"]
-        let fileExtension = (fileName as NSString).pathExtension.lowercased()
-        return imageExtensions.contains(fileExtension)
-    }
 
     /// 隐藏预览窗口
     func hidePreview() {
@@ -192,7 +181,7 @@ struct ContentPreviewView: View {
     @State private var isLoadingImage = false
 
     var body: some View {
-        if item.contentType == .image || isImageFileItem() {
+        if item.contentType == .image || item.isImageFile {
             // 图片类型或图片格式文件：使用与文本预览相同的窗口样式
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -230,16 +219,6 @@ struct ContentPreviewView: View {
         }
     }
 
-    /// 检查是否是图片文件类型
-    /// - Returns: 是否是图片文件类型
-    private func isImageFileItem() -> Bool {
-        guard item.contentType == .file, let fileName = item.fileName else {
-            return false
-        }
-        let imageExtensions = ["jpg", "jpeg", "png", "gif", "bmp", "tiff", "webp"]
-        let fileExtension = (fileName as NSString).pathExtension.lowercased()
-        return imageExtensions.contains(fileExtension)
-    }
 
     private var imageCacheKey: String {
         item.imageDigest ?? item.imageFileURL ?? item.fileURL ?? item.id.uuidString

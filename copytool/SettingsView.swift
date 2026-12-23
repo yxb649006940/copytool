@@ -47,14 +47,16 @@ struct SettingsView: View {
             footerView
                 .padding(.vertical, 16)
         }
-        .frame(width: 440, height: 600)
+        .frame(minWidth: 420, idealWidth: 440, minHeight: 500, idealHeight: 580)
         .background(Color(NSColor.windowBackgroundColor))
-        .cornerRadius(12)
-        .shadow(radius: 10)
         .onAppear {
             setupHotkeyMonitor()
         }
+        .onChange(of: isRecordingHotkey) { _, recording in
+            AppDelegate.shared?.isRecordingHotkey = recording
+        }
         .onDisappear {
+            AppDelegate.shared?.isRecordingHotkey = false
             removeHotkeyMonitor()
         }
     }
@@ -146,13 +148,6 @@ struct SettingsView: View {
                         )
                     }
                     .buttonStyle(PlainButtonStyle())
-                    .onHover { isHovered in
-                        if isHovered {
-                            NSCursor.pointingHand.push()
-                        } else {
-                            NSCursor.pop()
-                        }
-                    }
                 }
             }
             .padding(.all, 1)
@@ -332,13 +327,6 @@ struct SettingsView: View {
                                 )
                         }
                         .buttonStyle(PlainButtonStyle())
-                        .onHover { isHovered in
-                            if isHovered {
-                                NSCursor.pointingHand.push()
-                            } else {
-                                NSCursor.pop()
-                            }
-                        }
                     }
 
                     if isRecordingHotkey {
@@ -403,13 +391,6 @@ struct SettingsView: View {
                 )
         }
         .buttonStyle(PlainButtonStyle())
-        .onHover { isHovered in
-            if isHovered {
-                NSCursor.pointingHand.push()
-            } else {
-                NSCursor.pop()
-            }
-        }
     }
 
     private func isSelected(_ config: HotkeyConfiguration) -> Bool {
@@ -442,13 +423,6 @@ struct SettingsView: View {
                 )
             }
             .buttonStyle(PlainButtonStyle())
-            .onHover { isHovered in
-                if isHovered {
-                    NSCursor.pointingHand.push()
-                } else {
-                    NSCursor.pop()
-                }
-            }
 
             Spacer()
 
@@ -478,13 +452,6 @@ struct SettingsView: View {
                     .shadow(color: Color.blue.opacity(0.3), radius: 4, x: 0, y: 2)
             }
             .buttonStyle(PlainButtonStyle())
-            .onHover { isHovered in
-                if isHovered {
-                    NSCursor.pointingHand.push()
-                } else {
-                    NSCursor.pop()
-                }
-            }
         }
         .padding(.vertical, 16)
         .padding(.horizontal, 24)

@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var isListScrolling = false
     @State private var windowAlwaysOnTop = SettingsManager.shared.windowAlwaysOnTop
     @State private var monitoringEnabled = SettingsManager.shared.monitoringEnabled
+    @State private var hotkeyDisplayString = SettingsManager.shared.hotkey.displayString
     @State private var scrollToTop = false  // 标记是否需要滚动到顶部
     @State private var selectedTab: Tab = .history  // 当前选中的 tab
     @State private var isShowingClearConfirmation = false
@@ -66,6 +67,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("MonitoringChanged"))) { _ in
             monitoringEnabled = SettingsManager.shared.monitoringEnabled
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("SettingsChanged"))) { _ in
+            hotkeyDisplayString = SettingsManager.shared.hotkey.displayString
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSScrollView.willStartLiveScrollNotification)) { _ in
             isListScrolling = true
             hoverItem = nil
@@ -82,9 +86,9 @@ struct ContentView: View {
                 PreviewWindowManager.shared.hidePreview()
             }
         }
-        .onChange(of: clipboardManager.history.count) { oldCount, newCount in
-            // 当历史记录数量增加时（有新记录），标记需要滚动到顶部
-            if newCount > oldCount {
+        .onChange(of: clipboardManager.latestAddedHistoryID) { _, newID in
+            // 仅在新增剪贴记录时滚动到顶部，避免翻页加载更多时被弹回顶部
+            if newID != nil {
                 scrollToTop = true
             }
         }
@@ -236,11 +240,7 @@ struct ContentView: View {
     }
 
     private func isValidCategoryName(_ name: String) -> Bool {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmedName.isEmpty
-            && !["默认", "全部"].contains(where: {
-                $0.caseInsensitiveCompare(trimmedName) == .orderedSame
-            })
+        FavoriteCategory.isValidName(name)
     }
 
     // 新增：Tab 导航视图
@@ -277,13 +277,6 @@ struct ContentView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(PlainButtonStyle())
-            .onHover { isHovered in
-                if isHovered {
-                    NSCursor.pointingHand.push()
-                } else {
-                    NSCursor.pop()
-                }
-            }
 
             Button(action: {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -316,13 +309,6 @@ struct ContentView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(PlainButtonStyle())
-            .onHover { isHovered in
-                if isHovered {
-                    NSCursor.pointingHand.push()
-                } else {
-                    NSCursor.pop()
-                }
-            }
         }
         .padding(4)
         .background(Color(NSColor.controlBackgroundColor))
@@ -361,13 +347,6 @@ struct ContentView: View {
                             .cornerRadius(4)
                     }
                     .buttonStyle(PlainButtonStyle())
-                    .onHover { isHovered in
-                        if isHovered {
-                            NSCursor.pointingHand.push()
-                        } else {
-                            NSCursor.pop()
-                        }
-                    }
                     .help("窗口置顶")
 
                     Button(action: {
@@ -381,13 +360,6 @@ struct ContentView: View {
                             .cornerRadius(4)
                     }
                     .buttonStyle(PlainButtonStyle())
-                    .onHover { isHovered in
-                        if isHovered {
-                            NSCursor.pointingHand.push()
-                        } else {
-                            NSCursor.pop()
-                        }
-                    }
                     .help("设置")
 
                     Text("共 \(selectedTab == .history ? clipboardManager.historyTotalCount : clipboardManager.favoriteTotalCount) 条记录")
@@ -506,8 +478,10 @@ struct ContentView: View {
                             scrollToTop = false
                         }
                     }
-                    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-                        // 窗口获得焦点时，确保最新记录可见
+                    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
+                        // 仅主窗口重新获得焦点时确保最新记录可见
+                        guard let window = notification.object as? NSWindow,
+                              window === AppDelegate.shared?.mainWindow else { return }
                         if let firstItem = filteredHistory.first {
                             proxy.scrollTo(firstItem.id, anchor: .top)
                         }
@@ -568,7 +542,7 @@ struct ContentView: View {
 
             Spacer()
 
-            Text("快捷键: \(SettingsManager.shared.hotkey.displayString)")
+            Text("快捷键: \(hotkeyDisplayString)")
                 .font(.system(size: 11))
                 .foregroundColor(.secondary)
         }
@@ -929,10 +903,7 @@ private struct FavoriteCategoryPickerSheet: View {
     }
 
     private var isValidCategoryName: Bool {
-        !trimmedCategoryName.isEmpty
-            && !["默认", "全部"].contains(where: {
-                $0.caseInsensitiveCompare(trimmedCategoryName) == .orderedSame
-            })
+        FavoriteCategory.isValidName(newCategoryName)
     }
 
     private func createCategory() {
@@ -1027,13 +998,7 @@ struct HistoryItemView: View {
             onHover(nil)
         }
         .onHover { isHovered in
-            if isHovered {
-                NSCursor.pointingHand.push()
-                onHover(item)
-            } else {
-                NSCursor.pop()
-                onHover(nil)
-            }
+            onHover(isHovered ? item : nil)
         }
     }
 
@@ -1065,8 +1030,7 @@ struct HistoryItemView: View {
                     .font(.system(size: 16))
                     .foregroundColor(.green)
             } else if item.contentType == .file {
-                // 根据文件扩展名显示不同的图标
-                Image(systemName: fileIconName(for: item.fileName))
+                Image(systemName: item.fileIconSystemName)
                     .font(.system(size: 16))
                     .foregroundColor(.orange)
             }
@@ -1074,51 +1038,6 @@ struct HistoryItemView: View {
         .frame(width: 32, height: 32)
         .background(Color(NSColor.controlBackgroundColor))
         .cornerRadius(6)
-    }
-
-    private func fileIconName(for fileName: String?) -> String {
-        guard let name = fileName else {
-            return "paperplane.fill" // 默认文件图标
-        }
-
-        let ext = (name as NSString).pathExtension.lowercased()
-
-        // 图片文件
-        if ["jpg", "jpeg", "png", "gif", "bmp", "tiff"].contains(ext) {
-            return "photo.fill"
-        }
-
-        // 文档文件
-        if ["pdf", "doc", "docx", "txt", "rtf", "html", "htm"].contains(ext) {
-            return "doc.fill"
-        }
-
-        // 代码文件
-        if ["swift", "java", "py", "js", "html", "css", "php", "rb", "go", "c", "cpp"].contains(ext) {
-            return "chevron.left.forwardslash.chevron.right"
-        }
-
-        // 压缩文件
-        if ["zip", "rar", "7z", "tar", "gz"].contains(ext) {
-            return "folder.fill.badge.questionmark"
-        }
-
-        // 视频文件
-        if ["mp4", "mov", "avi", "mkv", "flv"].contains(ext) {
-            return "video.fill"
-        }
-
-        // 音频文件
-        if ["mp3", "wav", "aac", "m4a"].contains(ext) {
-            return "music.note"
-        }
-
-        // 文件夹
-        if ext.isEmpty || ["folder", "dir"].contains(ext) {
-            return "folder.fill"
-        }
-
-        return "paperplane.fill" // 默认文件图标
     }
 
     // 新增：收藏按钮
@@ -1134,13 +1053,6 @@ struct HistoryItemView: View {
                 .cornerRadius(4)
         }
         .buttonStyle(PlainButtonStyle())
-        .onHover { isHovered in
-            if isHovered {
-                NSCursor.pointingHand.push()
-            } else {
-                NSCursor.pop()
-            }
-        }
     }
 
     private var deleteButton: some View {
@@ -1155,13 +1067,6 @@ struct HistoryItemView: View {
                 .cornerRadius(4)
         }
         .buttonStyle(PlainButtonStyle())
-        .onHover { isHovered in
-            if isHovered {
-                NSCursor.pointingHand.push()
-            } else {
-                NSCursor.pop()
-            }
-        }
     }
 }
 
@@ -1195,13 +1100,7 @@ struct FavoriteItemView: View {
             onHover(nil)
         }
         .onHover { isHovered in
-            if isHovered {
-                NSCursor.pointingHand.push()
-                onHover(item)
-            } else {
-                NSCursor.pop()
-                onHover(nil)
-            }
+            onHover(isHovered ? item : nil)
         }
     }
 
@@ -1281,8 +1180,7 @@ struct FavoriteItemView: View {
                     .font(.system(size: 16))
                     .foregroundColor(.green)
             } else if item.contentType == .file {
-                // 根据文件扩展名显示不同的图标
-                Image(systemName: fileIconName(for: item.fileName))
+                Image(systemName: item.fileIconSystemName)
                     .font(.system(size: 16))
                     .foregroundColor(.orange)
             }
@@ -1290,51 +1188,6 @@ struct FavoriteItemView: View {
         .frame(width: 32, height: 32)
         .background(Color(NSColor.controlBackgroundColor))
         .cornerRadius(6)
-    }
-
-    private func fileIconName(for fileName: String?) -> String {
-        guard let name = fileName else {
-            return "paperplane.fill" // 默认文件图标
-        }
-
-        let ext = (name as NSString).pathExtension.lowercased()
-
-        // 图片文件
-        if ["jpg", "jpeg", "png", "gif", "bmp", "tiff"].contains(ext) {
-            return "photo.fill"
-        }
-
-        // 文档文件
-        if ["pdf", "doc", "docx", "txt", "rtf", "html", "htm"].contains(ext) {
-            return "doc.fill"
-        }
-
-        // 代码文件
-        if ["swift", "java", "py", "js", "html", "css", "php", "rb", "go", "c", "cpp"].contains(ext) {
-            return "chevron.left.forwardslash.chevron.right"
-        }
-
-        // 压缩文件
-        if ["zip", "rar", "7z", "tar", "gz"].contains(ext) {
-            return "folder.fill.badge.questionmark"
-        }
-
-        // 视频文件
-        if ["mp4", "mov", "avi", "mkv", "flv"].contains(ext) {
-            return "video.fill"
-        }
-
-        // 音频文件
-        if ["mp3", "wav", "aac", "m4a"].contains(ext) {
-            return "music.note"
-        }
-
-        // 文件夹
-        if ext.isEmpty || ["folder", "dir"].contains(ext) {
-            return "folder.fill"
-        }
-
-        return "paperplane.fill" // 默认文件图标
     }
 
     private var unfavoriteButton: some View {
@@ -1349,13 +1202,6 @@ struct FavoriteItemView: View {
                 .cornerRadius(4)
         }
         .buttonStyle(PlainButtonStyle())
-        .onHover { isHovered in
-            if isHovered {
-                NSCursor.pointingHand.push()
-            } else {
-                NSCursor.pop()
-            }
-        }
     }
 }
 

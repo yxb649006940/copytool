@@ -352,4 +352,29 @@ final class CopytoolCoreTests: XCTestCase {
         XCTAssertEqual(result.history.totalCount, 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: archiveURL.path))
     }
+
+    func testCategoryNameValidationAndFileIconsAndImageFileDetection() throws {
+        XCTAssertFalse(FavoriteCategory.isValidName(""))
+        XCTAssertFalse(FavoriteCategory.isValidName("   "))
+        XCTAssertFalse(FavoriteCategory.isValidName("默认"))
+        XCTAssertFalse(FavoriteCategory.isValidName("全部"))
+        XCTAssertTrue(FavoriteCategory.isValidName("工作资料"))
+
+        let heicItem = HistoryItem(fileURL: URL(fileURLWithPath: "/tmp/photo.HEIC"))
+        XCTAssertTrue(heicItem.isImageFile)
+        XCTAssertEqual(heicItem.fileIconSystemName, "photo.fill")
+
+        let htmlItem = HistoryItem(fileURL: URL(fileURLWithPath: "/tmp/index.html"))
+        XCTAssertEqual(htmlItem.fileIconSystemName, "chevron.left.forwardslash.chevron.right")
+
+        let zipItem = HistoryItem(fileURL: URL(fileURLWithPath: "/tmp/archive.zip"))
+        XCTAssertEqual(zipItem.fileIconSystemName, "doc.zipper")
+
+        let multiImageItem = try XCTUnwrap(HistoryItem(fileURLs: [
+            URL(fileURLWithPath: "/tmp/a.png"),
+            URL(fileURLWithPath: "/tmp/b.png")
+        ]))
+        XCTAssertFalse(multiImageItem.isImageFile)
+        XCTAssertEqual(multiImageItem.fileIconSystemName, "doc.on.doc.fill")
+    }
 }
