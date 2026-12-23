@@ -22,6 +22,52 @@ final class CopytoolCoreTests: XCTestCase {
         let isFavorite: Bool
     }
 
+    func testCleanupPreservesUnreadableFavoriteAndPaginationSkipsMissingImage() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = HistoryStore(appDirectory: dir, encryptionKey: SymmetricKey(size: .bits256),
+                                 migratesUserDefaults: false)
+        for n in 1...3 { _ = await store.upsert(HistoryItem(text: "row-\(n)")) }
+        let image = HistoryItem(encodedImageData: Data([1, 2, 3]))
+        let saved = await store.upsert(image)
+        let url = try XCTUnwrap(saved?.imageFileURL.flatMap(URL.init(string:)))
+        await store.setFavorite(id: image.id, isFavorite: true)
+        let locked = HistoryStore(appDirectory: dir, encryptionKey: SymmetricKey(size: .bits256),
+                                  migratesUserDefaults: false)
+        await locked.deleteExpired(before: .distantPast)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+
+        try FileManager.default.removeItem(at: url)
+        let first = await store.loadPage(.history, offset: 0, limit: 2, searchText: "")
+        let favorites = await store.loadPage(.favorites, offset: 0, limit: 2, searchText: "")
+        XCTAssertFalse(favorites.hasMore)
+        let next = await store.loadPage(.history, offset: 2, limit: 2, searchText: "")
+        XCTAssertEqual(first.totalCount, 3)
+        XCTAssertEqual(first.items.count, 2)
+        XCTAssertEqual(Set((first.items + next.items).map(\.id)).count, 3)
+        XCTAssertFalse(next.hasMore)
+    }
+
+    func testSearchCacheRespectsWritesAndCollectionChanges() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = HistoryStore(appDirectory: dir, encryptionKey: SymmetricKey(size: .bits256),
+                                 migratesUserDefaults: false)
+        for n in 1...4 { _ = await store.upsert(HistoryItem(text: "row-\(n)")) }
+        let first = await store.loadPage(.history, offset: 0, limit: 2, searchText: "row")
+        let next = await store.loadPage(.history, offset: 2, limit: 2, searchText: "row")
+        XCTAssertEqual(Set((first.items + next.items).map(\.id)).count, 4)
+        let favorite = try XCTUnwrap(first.items.first)
+        await store.setFavorite(id: favorite.id, isFavorite: true)
+        let all = await store.loadPage(.history, offset: 0, limit: 2, searchText: "row")
+        XCTAssertTrue(all.items.first?.isFavorite == true)
+        let favorites = await store.loadPage(.favorites, offset: 0, limit: 2, searchText: "row")
+        XCTAssertEqual(favorites.totalCount, 1)
+        await store.delete(id: favorite.id)
+        let empty = await store.loadPage(.favorites, offset: 0, limit: 2, searchText: "row")
+        XCTAssertEqual(empty.totalCount, 0)
+    }
+
     func testHotkeyDisplayUsesCorrectMacVirtualKeyCodes() {
         XCTAssertEqual(
             HotkeyConfiguration(keyCode: 0, modifiers: [.command, .option]).displayString,

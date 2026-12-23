@@ -13,17 +13,17 @@ case "${APP_ARCH}" in
         ;;
     arm64)
         XCODE_ARCH_ARGS=(
-            -destination "platform=macOS,arch=arm64"
+            -destination "generic/platform=macOS"
             ARCHS=arm64
-            ONLY_ACTIVE_ARCH=YES
+            ONLY_ACTIVE_ARCH=NO
         )
         ;;
     x86_64)
         DERIVED_DATA_DIRECTORY="build-intel"
         XCODE_ARCH_ARGS=(
-            -destination "platform=macOS,arch=x86_64"
+            -destination "generic/platform=macOS"
             ARCHS=x86_64
-            ONLY_ACTIVE_ARCH=YES
+            ONLY_ACTIVE_ARCH=NO
         )
         ;;
     *)

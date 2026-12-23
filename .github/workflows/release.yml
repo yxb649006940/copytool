@@ -1,0 +1,71 @@
+name: Release CopyTool
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          developer=$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | grep -v beta | sort -V | tail -1)
+          test -d "$developer/Contents/Developer"
+          echo "DEVELOPER_DIR=$developer/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Run core tests
+        run: swift test
+      - name: Build and verify both architectures
+        run: |
+          set -euo pipefail
+          ./build_dmg.sh arm64
+          ./build_dmg.sh x86_64
+          test "$(lipo -archs build/Build/Products/Release/copytool.app/Contents/MacOS/copytool)" = arm64
+          test "$(lipo -archs build-intel/Build/Products/Release/copytool.app/Contents/MacOS/copytool)" = x86_64
+          shasum -a 256 copytool-*.dmg > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers
+          path: |
+            copytool-*.dmg
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installers
+      - name: Publish both installers together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          arm=(copytool-*-arm64.dmg)
+          version=${arm[0]#copytool-}
+          version=${version%-arm64.dmg}
+          test -f "copytool-$version-intel.dmg"
+          tag="v$version-build.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          latest=false
+          if [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]; then
+            latest=true
+          fi
+          gh release create "$tag" copytool-*.dmg SHA256SUMS \
+            --target "$GITHUB_SHA" --latest="$latest" \
+            --title "CopyTool $version · Build $GITHUB_RUN_NUMBER" \
+            --notes "macOS 15.7+。Apple Silicon 请下载 arm64，Intel 请下载 intel。构建采用临时签名，未经 Apple 公证。源提交 $GITHUB_SHA。"

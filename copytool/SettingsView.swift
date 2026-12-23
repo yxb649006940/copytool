@@ -27,28 +27,43 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            headerView
+            Form {
+                Section("剪贴板历史") {
+                    Toggle(isOn: $monitoringEnabled) {
+                        Label("记录剪贴板", systemImage: "doc.on.clipboard")
+                        Text("暂停后仍可查看已有记录").padding(.leading, 26)
+                    }
 
-            Divider()
-
-            ScrollView {
-                VStack(spacing: 28) {
-                    storageDurationSection
-                    privacySection
-                    launchAtLoginSection
-                    windowBehaviorSection
-                    hotkeySection
+                    Picker(selection: $selectedStorageDuration) {
+                        ForEach(StorageDuration.allCases, id: \.self) { duration in
+                            Text(duration.rawValue).tag(duration)
+                        }
+                    } label: {
+                        Label("保留时间", systemImage: "clock")
+                    }
+                    .pickerStyle(.menu)
                 }
-                .padding(24)
+
+                Section("通用") {
+                    Toggle(isOn: $launchAtLogin) {
+                        Label("登录时自动启动", systemImage: "power")
+                    }
+                    Toggle(isOn: $windowAlwaysOnTop) {
+                        Label("剪贴板窗口置顶", systemImage: "pin")
+                    }
+                }
+
+                hotkeySection
             }
+            .formStyle(.grouped)
+            .toggleStyle(.switch)
+            .labelStyle(SettingsLabelStyle())
 
             Divider()
-
             footerView
-                .padding(.vertical, 16)
         }
-        .frame(minWidth: 420, idealWidth: 440, minHeight: 500, idealHeight: 580)
-        .background(Color(NSColor.windowBackgroundColor))
+        .frame(minWidth: 420, idealWidth: 460, minHeight: 460, idealHeight: 500)
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             setupHotkeyMonitor()
         }
@@ -61,400 +76,112 @@ struct SettingsView: View {
         }
     }
 
-    private var privacySection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SectionHeader(title: "隐私", icon: "hand.raised.fill")
-
-            Toggle(isOn: $monitoringEnabled) {
-                HStack(spacing: 14) {
-                    Image(systemName: monitoringEnabled ? "record.circle" : "pause.circle")
-                        .font(.system(size: 16))
-                        .foregroundColor(monitoringEnabled ? .blue : .orange)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("记录剪贴板")
-                            .font(.system(size: 14, weight: .medium))
-                        Text("关闭后保留已有历史，但不再记录新内容")
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
-                    }
-                    Spacer()
-                }
-            }
-            .toggleStyle(SwitchToggleStyle())
-            .padding(16)
-            .background(Color(NSColor.controlBackgroundColor))
-            .cornerRadius(10)
-        }
-        .padding(16)
-        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
-        .cornerRadius(16)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
-        )
-    }
-
-    private var headerView: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("偏好设置")
-                    .font(.title2)
-                    .fontWeight(.semibold)
-                    .foregroundColor(.primary)
-                Text("自定义应用程序行为和外观")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-
-            Spacer()
-        }
-        .padding(.vertical, 20)
-        .padding(.horizontal, 24)
-    }
-
-    private var storageDurationSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SectionHeader(title: "存储管理", icon: "clock.arrow.circlepath")
-
-            VStack(spacing: 10) {
-                ForEach(StorageDuration.allCases, id: \.self) { duration in
-                    Button(action: {
-                        selectedStorageDuration = duration
-                    }) {
-                        HStack {
-                            Text(duration.rawValue)
-                                .font(.system(size: 14))
-                                .fontWeight(.medium)
-                                .foregroundColor(.primary)
-
-                            Spacer()
-
-                            if selectedStorageDuration == duration {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 16))
-                                    .foregroundColor(.blue)
-                            } else {
-                                Image(systemName: "circle")
-                                    .font(.system(size: 16))
-                                    .foregroundColor(Color(NSColor.separatorColor))
-                            }
-                        }
-                        .padding(14)
-                        .background(Color(NSColor.controlBackgroundColor))
-                        .cornerRadius(10)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(selectedStorageDuration == duration ? Color.blue : Color(NSColor.separatorColor), lineWidth: selectedStorageDuration == duration ? 1.5 : 0.5)
-                        )
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
-            }
-            .padding(.all, 1)
-            .background(Color(NSColor.windowBackgroundColor))
-            .cornerRadius(12)
-        }
-        .padding(.all, 16)
-        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
-        .cornerRadius(16)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
-        )
-    }
-
-    private var launchAtLoginSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SectionHeader(title: "应用程序", icon: "power")
-
-            VStack(spacing: 12) {
-                Toggle(isOn: $launchAtLogin) {
-                    HStack(spacing: 14) {
-                        Image(systemName: "poweron")
-                            .font(.system(size: 16))
-                            .foregroundColor(.blue)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("开机启动")
-                                .font(.system(size: 14))
-                                .fontWeight(.medium)
-                                .foregroundColor(.primary)
-                            Text("系统启动时自动运行应用程序")
-                                .font(.system(size: 11))
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer()
-                    }
-                }
-                .toggleStyle(SwitchToggleStyle())
-                .padding(16)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(10)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
-                )
+    private struct SettingsLabelStyle: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 8) {
+                configuration.icon
+                    .foregroundStyle(.tint)
+                    .frame(width: 18)
+                configuration.title
             }
         }
-        .padding(.all, 16)
-        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
-        .cornerRadius(16)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
-        )
-    }
-
-    private var windowBehaviorSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SectionHeader(title: "窗口行为", icon: "window")
-
-            VStack(spacing: 12) {
-                Toggle(isOn: $windowAlwaysOnTop) {
-                    HStack(spacing: 14) {
-                        Image(systemName: "arrow.up.to.line")
-                            .font(.system(size: 16))
-                            .foregroundColor(.blue)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("窗口置顶")
-                                .font(.system(size: 14))
-                                .fontWeight(.medium)
-                                .foregroundColor(.primary)
-                            Text("使应用程序窗口始终显示在最前面")
-                                .font(.system(size: 11))
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer()
-                    }
-                }
-                .toggleStyle(SwitchToggleStyle())
-                .padding(16)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(10)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
-                )
-            }
-        }
-        .padding(.all, 16)
-        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
-        .cornerRadius(16)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
-        )
     }
 
     private var hotkeySection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SectionHeader(title: "快捷键", icon: "keyboard")
-
-            VStack(spacing: 20) {
-                HStack {
-                    Text("当前快捷键:")
-                        .font(.system(size: 14))
-                        .fontWeight(.medium)
-                        .foregroundColor(.primary)
-
-                    Spacer()
-
-                    if isRecordingHotkey {
-                        Text("请按新快捷键...")
-                            .font(.system(size: 14))
-                            .fontWeight(.semibold)
-                            .foregroundColor(.orange)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(Color(NSColor.systemOrange.withAlphaComponent(0.1)))
-                            .cornerRadius(8)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(Color.orange, lineWidth: 1.5)
-                            )
-                    } else {
-                        Text(selectedHotkey.displayString)
-                            .font(.system(size: 14))
-                            .fontWeight(.bold)
-                            .foregroundColor(.blue)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(Color(NSColor.controlBackgroundColor))
-                            .cornerRadius(8)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
-                            )
-                    }
+        Section("快捷键") {
+            LabeledContent {
+                if isRecordingHotkey {
+                    Text("请按组合键…")
+                        .foregroundStyle(.tint)
+                } else {
+                    Text(selectedHotkey.keySymbols)
+                        .font(.system(.body, design: .rounded, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .help(selectedHotkey.displayString)
+                        .accessibilityLabel(selectedHotkey.displayString)
                 }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("预设快捷键:")
-                        .font(.system(size: 13))
-                        .fontWeight(.semibold)
-                        .foregroundColor(.secondary)
-
-                    HStack(spacing: 12) {
-                        presetHotkeyButton(name: "Cmd+Opt+V", keyCode: 9, modifiers: [.command, .option])
-                        presetHotkeyButton(name: "Cmd+Opt+C", keyCode: 8, modifiers: [.command, .option])
-                        presetHotkeyButton(name: "Cmd+Shift+V", keyCode: 9, modifiers: [.command, .shift])
-                    }
+                Button(isRecordingHotkey ? "取消录制" : "录制…") {
+                    isRecordingHotkey.toggle()
                 }
-                .padding(.top, 4)
+            } label: {
+                Label("显示或隐藏窗口", systemImage: "keyboard")
+            }
 
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("自定义快捷键:")
-                            .font(.system(size: 13))
-                            .fontWeight(.semibold)
-                            .foregroundColor(.secondary)
-
-                        Spacer()
-
-                        Button(action: {
-                            isRecordingHotkey.toggle()
-                        }) {
-                            Text(isRecordingHotkey ? "取消录制" : "开始录制")
-                                .font(.system(size: 13))
-                                .fontWeight(.medium)
-                                .foregroundColor(isRecordingHotkey ? .red : .green)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(isRecordingHotkey ? Color(NSColor.systemRed.withAlphaComponent(0.1)) : Color(NSColor.systemGreen.withAlphaComponent(0.1)))
-                                .cornerRadius(8)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(isRecordingHotkey ? Color.red : Color.green, lineWidth: 1.5)
-                                )
-                        }
-                        .buttonStyle(PlainButtonStyle())
+            if isRecordingHotkey {
+                Text("按住 ⌘、⌥、⌃ 或 ⇧ 再按一个键，按 Esc 取消。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        preset(9, [.command, .option])
+                        preset(8, [.command, .option])
+                        preset(9, [.command, .shift])
                     }
-
-                    if isRecordingHotkey {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("请按任意快捷键组合，例如 Cmd + Opt + K")
-                                .font(.system(size: 12))
-                                .fontWeight(.medium)
-                                .foregroundColor(.orange)
-                            Text("说明：至少需要一个修饰键（Cmd/Opt/Ctrl/Shift）")
-                                .font(.system(size: 11))
-                                .foregroundColor(.secondary)
-                        }
-                        .padding(12)
-                        .background(Color(NSColor.systemOrange.withAlphaComponent(0.15)))
-                        .cornerRadius(8)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.orange, lineWidth: 0.5)
-                        )
-                    }
+                } label: {
+                    Label("常用组合", systemImage: "square.grid.2x2")
                 }
             }
         }
-        .padding(.all, 16)
-        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
-        .cornerRadius(16)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
-        )
     }
 
-    private func SectionHeader(title: String, icon: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 16))
-                .foregroundColor(.blue)
-            Text(title)
-                .font(.system(size: 15))
-                .fontWeight(.semibold)
-                .foregroundColor(.primary)
-        }
-    }
-
-    private func presetHotkeyButton(name: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> some View {
+    private func preset(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags) -> some View {
         let config = HotkeyConfiguration(keyCode: keyCode, modifiers: modifiers)
-
-        return Button(action: {
-            selectedHotkey = HotkeyConfiguration(keyCode: keyCode, modifiers: modifiers)
-        }) {
-            Text(name)
-                .font(.system(size: 12))
-                .fontWeight(.medium)
-                .foregroundColor(isSelected(config) ? .white : .blue)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(isSelected(config) ? Color.blue : Color(NSColor.controlBackgroundColor))
-                .cornerRadius(8)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(isSelected(config) ? Color.blue : Color(NSColor.separatorColor), lineWidth: 1)
-                )
+        let selected = selectedHotkey.keyCode == keyCode && selectedHotkey.modifierFlags == modifiers
+        return Button {
+            selectedHotkey = config
+        } label: {
+            Text(config.keySymbols)
+                .frame(minWidth: 56, minHeight: 22)
+                .background(selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: 5))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.1))
+                }
+                .contentShape(Rectangle())
         }
-        .buttonStyle(PlainButtonStyle())
-    }
-
-    private func isSelected(_ config: HotkeyConfiguration) -> Bool {
-        selectedHotkey.keyCode == config.keyCode && selectedHotkey.modifierFlags == config.modifierFlags
+        .buttonStyle(.plain)
+        .help(config.displayString)
+        .accessibilityLabel(config.displayString)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var footerView: some View {
-        HStack(spacing: 12) {
-            Button(action: {
+        HStack(spacing: 10) {
+            Button("恢复默认") {
                 selectedStorageDuration = .oneMonth
                 selectedHotkey = HotkeyConfiguration(keyCode: 9, modifiers: [.command, .option])
                 launchAtLogin = false
                 windowAlwaysOnTop = false
                 monitoringEnabled = true
-            }) {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.counterclockwise")
-                    Text("恢复默认")
-                }
-                .font(.system(size: 13))
-                .fontWeight(.medium)
-                .foregroundColor(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(10)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
-                )
             }
-            .buttonStyle(PlainButtonStyle())
+            .disabled(isRecordingHotkey)
 
             Spacer()
 
-            Button(action: {
-                let settings = SettingsManager.shared
-                settings.storageDuration = selectedStorageDuration
-                settings.hotkey = selectedHotkey
-                settings.launchAtLogin = launchAtLogin
-                settings.windowAlwaysOnTop = windowAlwaysOnTop
-                settings.monitoringEnabled = monitoringEnabled
-                NotificationCenter.default.post(name: NSNotification.Name("MonitoringChanged"), object: nil)
-
-                // 保存设置后立即清理过期记录
-                ClipboardManager.shared.cleanExpiredItems()
-
-                NotificationCenter.default.post(name: NSNotification.Name("SettingsChanged"), object: nil)
-                onClose?()
-            }) {
-                Text("保存并关闭")
-                    .font(.system(size: 14))
-                    .fontWeight(.semibold)
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 32)
-                    .padding(.vertical, 10)
-                    .background(LinearGradient(gradient: Gradient(colors: [Color.blue, Color.blue.opacity(0.8)]), startPoint: .leading, endPoint: .trailing))
-                    .cornerRadius(10)
-                    .shadow(color: Color.blue.opacity(0.3), radius: 4, x: 0, y: 2)
-            }
-            .buttonStyle(PlainButtonStyle())
+            Button("取消") { onClose?() }
+                .keyboardShortcut(.cancelAction)
+            Button("保存", action: saveSettings)
+                .keyboardShortcut(.defaultAction)
+                .disabled(isRecordingHotkey)
         }
-        .padding(.vertical, 16)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    private func saveSettings() {
+        let settings = SettingsManager.shared
+        settings.storageDuration = selectedStorageDuration
+        settings.hotkey = selectedHotkey
+        settings.launchAtLogin = launchAtLogin
+        settings.windowAlwaysOnTop = windowAlwaysOnTop
+        settings.monitoringEnabled = monitoringEnabled
+        NotificationCenter.default.post(name: NSNotification.Name("MonitoringChanged"), object: nil)
+        // 保存设置后立即清理过期记录
+        ClipboardManager.shared.cleanExpiredItems()
+        NotificationCenter.default.post(name: NSNotification.Name("SettingsChanged"), object: nil)
+        onClose?()
     }
 
     private func setupHotkeyMonitor() {
@@ -478,8 +205,8 @@ struct SettingsView: View {
                     let newHotkey = HotkeyConfiguration(keyCode: event.keyCode, modifiers: modifiers)
                     selectedHotkey = newHotkey
                     isRecordingHotkey = false
-                    return nil
                 }
+                return nil
             }
 
             return event

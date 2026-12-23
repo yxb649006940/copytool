@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ImageIO
 
 struct ContentView: View {
     @ObservedObject private var clipboardManager = ClipboardManager.shared
@@ -10,7 +11,7 @@ struct ContentView: View {
     @State private var isListScrolling = false
     @State private var windowAlwaysOnTop = SettingsManager.shared.windowAlwaysOnTop
     @State private var monitoringEnabled = SettingsManager.shared.monitoringEnabled
-    @State private var hotkeyDisplayString = SettingsManager.shared.hotkey.displayString
+    @State private var hotkeyDisplayString = SettingsManager.shared.hotkey.keySymbols
     @State private var scrollToTop = false  // 标记是否需要滚动到顶部
     @State private var selectedTab: Tab = .history  // 当前选中的 tab
     @State private var isShowingClearConfirmation = false
@@ -68,7 +69,7 @@ struct ContentView: View {
             monitoringEnabled = SettingsManager.shared.monitoringEnabled
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("SettingsChanged"))) { _ in
-            hotkeyDisplayString = SettingsManager.shared.hotkey.displayString
+            hotkeyDisplayString = SettingsManager.shared.hotkey.keySymbols
         }
         .onReceive(NotificationCenter.default.publisher(for: NSScrollView.willStartLiveScrollNotification)) { _ in
             isListScrolling = true
@@ -243,161 +244,42 @@ struct ContentView: View {
         FavoriteCategory.isValidName(name)
     }
 
-    // 新增：Tab 导航视图
     private var tabNavigationView: some View {
-        HStack(spacing: 4) {
-            Button(action: {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    selectedTab = .history
-                }
-            }) {
-                HStack(spacing: 6) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 14, weight: .medium))
-                    Text("剪贴记录")
-                        .font(.system(size: 13, weight: .medium))
-                    Text("\(clipboardManager.historyTotalCount)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule()
-                                .fill(selectedTab == .history ? Color.blue.opacity(0.2) : Color.secondary.opacity(0.15))
-                        )
-                        .foregroundColor(selectedTab == .history ? .blue : .secondary)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(selectedTab == .history ? Color.blue.opacity(0.12) : Color.clear)
-                )
-                .foregroundColor(selectedTab == .history ? .blue : .secondary)
-                .contentShape(RoundedRectangle(cornerRadius: 8))
-            }
-            .buttonStyle(PlainButtonStyle())
-
-            Button(action: {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    selectedTab = .favorites
-                }
-            }) {
-                HStack(spacing: 6) {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 14, weight: .medium))
-                    Text("收藏")
-                        .font(.system(size: 13, weight: .medium))
-                    Text("\(clipboardManager.favoriteTotalCount)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule()
-                                .fill(selectedTab == .favorites ? Color.yellow.opacity(0.25) : Color.secondary.opacity(0.15))
-                        )
-                        .foregroundColor(selectedTab == .favorites ? .yellow : .secondary)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(selectedTab == .favorites ? Color.yellow.opacity(0.15) : Color.clear)
-                )
-                .foregroundColor(selectedTab == .favorites ? .yellow : .secondary)
-                .contentShape(RoundedRectangle(cornerRadius: 8))
-            }
-            .buttonStyle(PlainButtonStyle())
+        Picker("记录范围", selection: $selectedTab) {
+            Text("历史  \(clipboardManager.historyTotalCount)").tag(Tab.history)
+            Text("收藏  \(clipboardManager.favoriteTotalCount)").tag(Tab.favorites)
         }
-        .padding(4)
-        .background(Color(NSColor.controlBackgroundColor))
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
     private var headerView: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Text("剪贴板历史记录")
-                    .font(.headline)
-                    .foregroundColor(.primary)
-
-                if !monitoringEnabled {
-                    Text("已暂停")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.orange)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.orange.opacity(0.12))
-                        .clipShape(Capsule())
-                }
-
-                Spacer()
-
-                HStack(spacing: 8) {
-                    // 窗口置顶快捷按钮
-                    Button(action: {
-                        SettingsManager.shared.windowAlwaysOnTop.toggle()
-                        windowAlwaysOnTop = SettingsManager.shared.windowAlwaysOnTop
-                    }) {
-                        Image(systemName: windowAlwaysOnTop ? "pin.fill" : "pin")
-                            .font(.system(size: 14))
-                            .foregroundColor(windowAlwaysOnTop ? .orange : .secondary)
-                            .padding(6)
-                            .background(Color(NSColor.textBackgroundColor))
-                            .cornerRadius(4)
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    .help("窗口置顶")
-
-                    Button(action: {
-                        showSettingsWindow()
-                    }) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 14))
-                            .foregroundColor(.secondary)
-                            .padding(6)
-                            .background(Color(NSColor.textBackgroundColor))
-                            .cornerRadius(4)
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    .help("设置")
-
-                    Text("共 \(selectedTab == .history ? clipboardManager.historyTotalCount : clipboardManager.favoriteTotalCount) 条记录")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                }
-            }
-
-            // 搜索框
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
-
-                TextField("搜索...", text: $searchText)
-                    .textFieldStyle(PlainTextFieldStyle())
-                    .font(.system(size: 13))
-
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(selectedTab == .history ? "搜索历史" : "搜索收藏", text: $searchText)
+                    .textFieldStyle(.plain)
                 if !searchText.isEmpty {
-                    Button(action: {
-                        searchText = ""
-                    }) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(PlainButtonStyle())
+                    Button("清除搜索", systemImage: "xmark.circle.fill") { searchText = "" }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color(NSColor.textBackgroundColor))
-            .cornerRadius(6)
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
-            )
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+
+            Button("窗口置顶", systemImage: windowAlwaysOnTop ? "pin.fill" : "pin") {
+                SettingsManager.shared.windowAlwaysOnTop.toggle()
+                windowAlwaysOnTop = SettingsManager.shared.windowAlwaysOnTop
+            }
+            .foregroundStyle(windowAlwaysOnTop ? Color.accentColor : Color.secondary)
+            .help("窗口置顶")
+            Button("设置", systemImage: "gearshape", action: showSettingsWindow)
+                .help("设置")
         }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
     }
 
     private var historyListView: some View {
@@ -441,7 +323,7 @@ struct ContentView: View {
                                 }
                             )
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                            .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                             .id(item.id)  // 为每个项目添加 id 用于滚动定位
                         }
                         if clipboardManager.hasMoreHistory {
@@ -528,24 +410,24 @@ struct ContentView: View {
     }
 
     private var footerView: some View {
-        HStack {
-            Button(action: {
-                isShowingClearConfirmation = true
-            }) {
-                HStack(spacing: 6) {
-                    Image(systemName: "trash")
-                    Text("清空所有")
-                }
-                .foregroundColor(.red)
-            }
-            .buttonStyle(PlainButtonStyle())
-
+        HStack(spacing: 6) {
+            Image(systemName: monitoringEnabled ? "doc.on.doc" : "pause.circle.fill")
+                .foregroundStyle(monitoringEnabled ? Color.secondary : Color.orange)
+            Text(monitoringEnabled ? "点击复制 · 悬停预览" : "已暂停记录")
             Spacer()
-
-            Text("快捷键: \(hotkeyDisplayString)")
-                .font(.system(size: 11))
-                .foregroundColor(.secondary)
+            Text(hotkeyDisplayString).help("显示或隐藏剪贴板")
+            Menu("更多", systemImage: "ellipsis.circle") {
+                Button("清空历史和收藏…", systemImage: "trash", role: .destructive) {
+                    isShowingClearConfirmation = true
+                }
+            }
+            .labelStyle(.iconOnly)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
+        .font(.callout)
+        .foregroundStyle(.secondary)
     }
 
     // 新增：收藏列表视图
@@ -604,7 +486,7 @@ struct ContentView: View {
                                     }
                                 )
                                 .listRowSeparator(.hidden)
-                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                                .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                                 .id(item.id)
                             }
                             if clipboardManager.hasMoreFavorites {
@@ -937,36 +819,111 @@ private struct FavoriteCategoryPickerSheet: View {
     }
 }
 
-private struct ClipboardRowSelectionModifier: ViewModifier {
-    let isSelected: Bool
+private struct RecordIcon: View {
+    let item: HistoryItem
+    @State private var thumbnail: CGImage?
 
-    func body(content: Content) -> some View {
-        content
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(
-                        isSelected
-                            ? Color.accentColor.opacity(0.11)
-                            : Color(NSColor.textBackgroundColor)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(
-                        isSelected
-                            ? Color.accentColor.opacity(0.85)
-                            : Color(NSColor.separatorColor),
-                        lineWidth: isSelected ? 1.4 : 0.5
-                    )
-            )
-            .shadow(
-                color: Color.accentColor.opacity(isSelected ? 0.16 : 0),
-                radius: isSelected ? 5 : 0,
-                x: 0,
-                y: 1
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10))
-            .animation(.easeOut(duration: 0.18), value: isSelected)
+    private var textSymbol: String {
+        let prefix = (item.textContent ?? "").prefix(80).trimmingCharacters(in: .whitespacesAndNewlines)
+        if prefix.contains("://") || prefix.hasPrefix("www.") { return "link" }
+        if ["func ", "let ", "class ", "import ", "const ", "def ", "#!"].contains(where: prefix.hasPrefix) {
+            return "chevron.left.forwardslash.chevron.right"
+        }
+        return "doc.text"
+    }
+
+    var body: some View {
+        Group {
+            switch item.contentType {
+            case .text:
+                Image(systemName: textSymbol).foregroundStyle(.blue)
+            case .file:
+                Image(systemName: item.fileIconSystemName).foregroundStyle(.orange)
+            case .image:
+                if let thumbnail {
+                    Image(decorative: thumbnail, scale: 2).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "photo").foregroundStyle(.green)
+                }
+            }
+        }
+        .font(.system(size: 15))
+        .frame(width: 28, height: 28)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .task(id: item.id) {
+            guard item.contentType == .image, thumbnail == nil else { return }
+            let record = item
+            let result = await Task.detached(priority: .utility) { () -> CGImage? in
+                guard let data = record.previewImageData(),
+                      let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 80
+                ] as CFDictionary)
+            }.value
+            if !Task.isCancelled { thumbnail = result }
+        }
+    }
+}
+
+private struct RecordRow<Actions: View>: View {
+    let item: HistoryItem
+    let isSelected: Bool
+    let onHover: (HistoryItem?) -> Void
+    let onCopy: () -> Void
+    let category: String?
+    @ViewBuilder let actions: () -> Actions
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onCopy) {
+                HStack(spacing: 8) {
+                    RecordIcon(item: item)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.displayText)
+                            .lineLimit(category == nil ? 2 : 1)
+                            .multilineTextAlignment(.leading)
+                        if let category {
+                            Label(category, systemImage: "folder")
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            ZStack(alignment: .trailing) {
+                HStack(spacing: 4) { actions() }
+                    .opacity(hovered || isSelected ? 1 : 0)
+                    .allowsHitTesting(hovered || isSelected)
+                if !hovered && !isSelected {
+                    HStack(spacing: 3) {
+                        if item.isFavorite && category == nil {
+                            Image(systemName: "star.fill").foregroundStyle(.yellow)
+                        }
+                        Text(item.timestamp, style: .relative).lineLimit(1)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .allowsHitTesting(false)
+                }
+            }
+            .frame(width: 84, alignment: .trailing)
+        }
+        .padding(.horizontal, 8)
+        .background(isSelected ? Color.accentColor.opacity(0.15) :
+                        (hovered ? Color.primary.opacity(0.06) : .clear),
+                    in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
+        .onHover {
+            hovered = $0
+            onHover($0 ? item : nil)
+        }
     }
 }
 
@@ -980,67 +937,16 @@ struct HistoryItemView: View {
     let onDelete: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            contentPreview
-
-            Spacer()
-
-            // 新增：收藏按钮
-            favoriteButton
-
-            deleteButton
-        }
-        .padding(12)
-        .modifier(ClipboardRowSelectionModifier(isSelected: isSelected))
-        .onTapGesture {
+        RecordRow(item: item, isSelected: isSelected, onHover: onHover, onCopy: {
             onSelect()
             onCopy()
             onHover(nil)
-        }
-        .onHover { isHovered in
-            onHover(isHovered ? item : nil)
-        }
-    }
-
-    private var contentPreview: some View {
-        HStack(spacing: 12) {
-            typeIcon
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(item.displayText)
-                        .font(.system(size: 13))
-                        .foregroundColor(.primary)
-                        .lineLimit(2)
-
-                    Spacer()
-                }
-            }
+        }, category: nil) {
+            favoriteButton.help(item.isFavorite ? "取消收藏" : "收藏")
+            deleteButton.help("删除记录")
         }
     }
 
-    private var typeIcon: some View {
-        VStack {
-            if item.contentType == .text {
-                Image(systemName: "doc.text")
-                    .font(.system(size: 16))
-                    .foregroundColor(.blue)
-            } else if item.contentType == .image {
-                Image(systemName: "photo")
-                    .font(.system(size: 16))
-                    .foregroundColor(.green)
-            } else if item.contentType == .file {
-                Image(systemName: item.fileIconSystemName)
-                    .font(.system(size: 16))
-                    .foregroundColor(.orange)
-            }
-        }
-        .frame(width: 32, height: 32)
-        .background(Color(NSColor.controlBackgroundColor))
-        .cornerRadius(6)
-    }
-
-    // 新增：收藏按钮
     private var favoriteButton: some View {
         Button(action: {
             onToggleFavorite()
@@ -1082,46 +988,13 @@ struct FavoriteItemView: View {
     let onUnfavorite: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            contentPreview
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 6) {
-                moveButton
-                unfavoriteButton
-            }
-            .fixedSize()
-        }
-        .padding(12)
-        .modifier(ClipboardRowSelectionModifier(isSelected: isSelected))
-        .onTapGesture {
+        RecordRow(item: item, isSelected: isSelected, onHover: onHover, onCopy: {
             onSelect()
             onCopy()
             onHover(nil)
-        }
-        .onHover { isHovered in
-            onHover(isHovered ? item : nil)
-        }
-    }
-
-    private var contentPreview: some View {
-        HStack(spacing: 12) {
-            typeIcon
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(item.displayText)
-                        .font(.system(size: 13))
-                        .foregroundColor(.primary)
-                        .lineLimit(2)
-
-                    Spacer()
-                }
-
-                Label(categoryName, systemImage: item.favoriteCategoryID == nil ? "tray" : "folder")
-                    .font(.system(size: 10))
-                    .foregroundColor(.secondary)
-            }
+        }, category: categoryName) {
+            moveButton
+            unfavoriteButton.help("取消收藏")
         }
     }
 
@@ -1167,27 +1040,6 @@ struct FavoriteItemView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .help("移动到其他分类")
-    }
-
-    private var typeIcon: some View {
-        VStack {
-            if item.contentType == .text {
-                Image(systemName: "doc.text")
-                    .font(.system(size: 16))
-                    .foregroundColor(.blue)
-            } else if item.contentType == .image {
-                Image(systemName: "photo")
-                    .font(.system(size: 16))
-                    .foregroundColor(.green)
-            } else if item.contentType == .file {
-                Image(systemName: item.fileIconSystemName)
-                    .font(.system(size: 16))
-                    .foregroundColor(.orange)
-            }
-        }
-        .frame(width: 32, height: 32)
-        .background(Color(NSColor.controlBackgroundColor))
-        .cornerRadius(6)
     }
 
     private var unfavoriteButton: some View {

@@ -14,6 +14,7 @@ nonisolated final class HistoryCrypto: @unchecked Sendable {
     private let service = "yxb.copytool.history"
     private let account = "encryption-key"
     private let lock = NSLock()
+    private var failedRead: (status: OSStatus, time: ContinuousClock.Instant)?
     private var cachedKey: SymmetricKey?
 
     private init() {}
@@ -47,6 +48,10 @@ nonisolated final class HistoryCrypto: @unchecked Sendable {
             return cachedKey
         }
 
+        // 用户拒绝或取消后，避免同一批记录逐条弹出钥匙串授权框。
+        if let failedRead, failedRead.time.duration(to: .now) < .seconds(30) {
+            throw CryptoError.keychain(failedRead.status)
+        }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -63,6 +68,7 @@ nonisolated final class HistoryCrypto: @unchecked Sendable {
             return key
         }
         guard status == errSecItemNotFound else {
+            failedRead = (status, .now)
             throw CryptoError.keychain(status)
         }
 
@@ -77,6 +83,7 @@ nonisolated final class HistoryCrypto: @unchecked Sendable {
         ]
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         guard addStatus == errSecSuccess else {
+            failedRead = (addStatus, .now)
             throw CryptoError.keychain(addStatus)
         }
 

@@ -25,6 +25,9 @@ final class ClipboardManager: ObservableObject {
     private let historyStore = HistoryStore()
     private let pageSize = 100
     private var clipboardChangeCount: Int
+    private var captureTask: Task<Void, Never>?
+    private var captureGeneration = 0
+    private var copyGeneration = 0
     private var clipboardTimer: Timer?
     private var expirationTimer: Timer?
 
@@ -112,7 +115,7 @@ final class ClipboardManager: ObservableObject {
     }
 
     private func setupClipboardObserver() {
-        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.checkClipboard() }
         }
     }
@@ -133,43 +136,50 @@ final class ClipboardManager: ObservableObject {
             return
         }
 
-        let fileOptions: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        if let fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: fileOptions) as? [URL],
-           !fileURLs.isEmpty {
-            if fileURLs != lastFileURLs {
-                addToHistory(fileURLs: fileURLs)
-                lastFileURLs = fileURLs
-                lastText = nil
-                lastImageDigest = nil
-            }
-            return
-        }
-
-        if let rawImageData = readRawImageDataFromPasteboard() {
-            Task { [weak self] in
-                let item: HistoryItem? = await Task.detached(priority: .userInitiated) {
-                    guard let encodedData = HistoryItem.encodeImageData(from: rawImageData) else { return nil }
-                    return HistoryItem(encodedImageData: encodedData)
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
+           !urls.isEmpty {
+            enqueueCapture { HistoryItem(fileURLs: urls) }
+        } else if let data = readRawImageDataFromPasteboard() {
+            enqueueCapture {
+                await Task.detached(priority: .userInitiated) {
+                    guard let encoded = HistoryItem.encodeImageData(from: data) else { return nil as HistoryItem? }
+                    return HistoryItem(encodedImageData: encoded)
                 }.value
-                guard let self, let item, let imageDigest = item.imageDigest else { return }
-                guard imageDigest != self.lastImageDigest else { return }
-                self.addToHistory(item)
-                self.lastImageDigest = imageDigest
-                self.lastText = nil
-                self.lastFileURLs = nil
             }
-            return
-        }
-
-        guard let string = HistoryItem.nonBlankText(pasteboard.string(forType: .string)) else {
+        } else if let text = HistoryItem.nonBlankText(pasteboard.string(forType: .string)) {
+            enqueueCapture { HistoryItem(text: text) }
+        } else {
             resetDuplicateTracking()
-            return
         }
-        guard string != lastText else { return }
-        addToHistory(text: string)
-        lastText = string
-        lastImageDigest = nil
-        lastFileURLs = nil
+    }
+
+    // 按捕获顺序完成编码，避免慢图片排到后复制的文字前面。
+    private func enqueueCapture(_ makeItem: @escaping @MainActor () async -> HistoryItem?) {
+        let previous = captureTask
+        let generation = captureGeneration
+        captureTask = Task { [weak self] in
+            await previous?.value
+            guard let self, generation == captureGeneration,
+                  let item = await makeItem(), generation == captureGeneration else { return }
+            switch item.contentType {
+            case .text:
+                guard let text = item.textContent, text != lastText, text != latestHistoryItem?.textContent else { return }
+                resetDuplicateTracking()
+                lastText = text
+            case .file:
+                let urls = item.resolvedFileURLs
+                guard urls != lastFileURLs, urls != latestHistoryItem?.resolvedFileURLs else { return }
+                resetDuplicateTracking()
+                lastFileURLs = urls
+            case .image:
+                guard let digest = item.imageDigest, digest != lastImageDigest,
+                      digest != latestHistoryItem?.imageDigest else { return }
+                resetDuplicateTracking()
+                lastImageDigest = digest
+            }
+            finishAdding(item)
+        }
     }
 
     private func readRawImageDataFromPasteboard() -> Data? {
@@ -194,24 +204,6 @@ final class ClipboardManager: ObservableObject {
         lastText = nil
         lastImageDigest = nil
         lastFileURLs = nil
-    }
-
-    private func addToHistory(text: String) {
-        guard latestHistoryItem?.textContent != text else { return }
-        finishAdding(HistoryItem(text: text))
-    }
-
-    private func addToHistory(_ item: HistoryItem) {
-        guard latestHistoryItem?.imageDigest != item.imageDigest else { return }
-        finishAdding(item)
-    }
-
-    private func addToHistory(fileURLs: [URL]) {
-        let urlStrings = fileURLs.map(\.absoluteString)
-        let latestURLs = latestHistoryItem?.resolvedFileURLs.map(\.absoluteString)
-        guard latestURLs != urlStrings,
-              let item = HistoryItem(fileURLs: fileURLs) else { return }
-        finishAdding(item)
     }
 
     private func finishAdding(_ item: HistoryItem) {
@@ -267,7 +259,7 @@ final class ClipboardManager: ObservableObject {
         isLoadingHistory = true
         let pendingPersistence = persistenceTask
         historySearchTask = Task { [weak self, historyStore, pageSize] in
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(for: .milliseconds(searchText.isEmpty ? 0 : 150))
             guard !Task.isCancelled, let self else { return }
             await pendingPersistence?.value
             let page = await historyStore.loadPage(
@@ -293,7 +285,7 @@ final class ClipboardManager: ObservableObject {
         let filter = favoriteFilter
         favoriteSearchTask = Task { [weak self, historyStore, pageSize] in
             if debounce {
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await Task.sleep(for: .milliseconds(searchText.isEmpty ? 0 : 150))
             }
             guard !Task.isCancelled, let self else { return }
             await pendingPersistence?.value
@@ -580,6 +572,9 @@ final class ClipboardManager: ObservableObject {
 
     func copyToClipboard(item: HistoryItem) {
         PreviewWindowManager.shared.hidePreview()
+        copyGeneration += 1
+        let generation = copyGeneration
+        let changeCount = pasteboard.changeCount
 
         switch item.contentType {
         case .text:
@@ -599,7 +594,8 @@ final class ClipboardManager: ObservableObject {
                 let data = await Task.detached(priority: .userInitiated) {
                     item.previewImageData()
                 }.value
-                guard let self, let data, let image = NSImage(data: data) else { return }
+                guard let self, generation == copyGeneration, changeCount == pasteboard.changeCount,
+                      let data, let image = NSImage(data: data) else { return }
                 self.writeImageToPasteboard(image, digest: item.imageDigest)
             }
         case .file:
@@ -656,6 +652,10 @@ final class ClipboardManager: ObservableObject {
     }
 
     func clearAll() {
+        captureGeneration += 1
+        copyGeneration += 1
+        captureTask = nil
+        resetDuplicateTracking()
         guard historyTotalCount > 0 || !history.isEmpty || !favorites.isEmpty else { return }
         historySearchTask?.cancel()
         favoriteSearchTask?.cancel()
@@ -683,6 +683,8 @@ final class ClipboardManager: ObservableObject {
 
     /// 应用退出前等待已排队的 SQLite 增量写入完成。
     func flushHistory() async {
+        clipboardTimer?.invalidate()
+        await captureTask?.value
         await persistenceTask?.value
         let itemsToRetry = Array(unsavedItems.values)
         for item in itemsToRetry {

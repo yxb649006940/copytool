@@ -416,7 +416,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
             // 初始化窗口时添加 resizable 样式，让内容更好地适应
             let settingsWindow = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 440, height: 580),
+                contentRect: NSRect(x: 0, y: 0, width: 460, height: 500),
                 styleMask: [.titled, .closable, .resizable],
                 backing: .buffered,
                 defer: false
@@ -432,7 +432,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 settingsWindow.close()
             })
             settingsWindow.contentViewController = NSHostingController(rootView: settingsView)
-            settingsWindow.title = "设置"
+            settingsWindow.title = "CopyTool 设置"
             settingsWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
 

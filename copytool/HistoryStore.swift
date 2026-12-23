@@ -76,6 +76,10 @@ actor HistoryStore {
     private let legacyHistoryFileURL: URL
     private let testEncryptionKey: SymmetricKey?
     private let migratesUserDefaults: Bool
+    // 只缓存最近一次搜索命中的行号，不长期保留解密后的正文。
+    private var searchCache: (collection: Collection, filter: FavoriteFilter, query: String,
+                              changes: Int32, rows: [Int64])?
+    private var needsReadableOffsets = false
     private var cachedDatabase: OpaquePointer?
     private var didCheckLegacyMigration = false
 
@@ -342,7 +346,6 @@ actor HistoryStore {
         do {
             let database = try ensureDatabase()
             try deleteExpiredItems(before: date, database: database)
-            cleanupOrphanedImages(database: database)
         } catch {
             print("SQLite 清理过期记录失败: \(error)")
         }
@@ -450,7 +453,7 @@ actor HistoryStore {
         let whereClause = favoriteWhereClause(for: collection, filter: favoriteFilter)
         let filterBindings = favoriteBindings(for: collection, filter: favoriteFilter)
 
-        if query.isEmpty {
+        if query.isEmpty && !needsReadableOffsets {
             let totalCount = try scalarInt(
                 "SELECT COUNT(*) FROM history_items\(whereClause)",
                 database: database,
@@ -459,7 +462,7 @@ actor HistoryStore {
             let sql = """
                 SELECT id, payload, timestamp, is_favorite, favorite_category_id
                 FROM history_items\(whereClause)
-                ORDER BY timestamp DESC
+                ORDER BY timestamp DESC, rowid DESC
                 LIMIT ? OFFSET ?
                 """
             let items = try queryItems(
@@ -467,19 +470,38 @@ actor HistoryStore {
                 database: database,
                 bindings: filterBindings + [.integer(Int64(safeLimit)), .integer(Int64(safeOffset))]
             )
-            return Page(
-                items: items,
-                totalCount: totalCount,
-                hasMore: safeOffset + items.count < totalCount
-            )
+            if items.count == min(safeLimit, max(0, totalCount - safeOffset)) {
+                return Page(items: items, totalCount: totalCount,
+                            hasMore: safeOffset + items.count < totalCount)
+            }
+            try Task.checkCancellation()
+            needsReadableOffsets = true
+            // 有缺失图片或不可读行时，用可读记录重新计算偏移，防止分页停滞。
         }
 
-        // 内容在库内保持加密，搜索在 HistoryStore actor 中解密过滤，不阻塞 UI。
+        let changes = sqlite3_total_changes(database)
+        if (!query.isEmpty || safeOffset > 0), let cache = searchCache, cache.collection == collection,
+           cache.filter == favoriteFilter, cache.query == query, cache.changes == changes {
+            let ids = cache.rows.dropFirst(safeOffset).prefix(safeLimit)
+            if ids.isEmpty { return Page(items: [], totalCount: cache.rows.count, hasMore: false) }
+            let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+            let items = try queryItems("""
+                SELECT id, payload, timestamp, is_favorite, favorite_category_id
+                FROM history_items WHERE rowid IN (\(placeholders))
+                ORDER BY timestamp DESC, rowid DESC
+                """, database: database, bindings: ids.map { .integer($0) })
+            if items.count == ids.count {
+                return Page(items: items, totalCount: cache.rows.count,
+                            hasMore: safeOffset + items.count < cache.rows.count)
+            }
+            searchCache = nil
+        }
+
         var statement: OpaquePointer?
         let sql = """
-            SELECT id, payload, timestamp, is_favorite, favorite_category_id
+            SELECT id, payload, timestamp, is_favorite, favorite_category_id, rowid
             FROM history_items\(whereClause)
-            ORDER BY timestamp DESC
+            ORDER BY timestamp DESC, rowid DESC
             """
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
               let statement else {
@@ -488,21 +510,31 @@ actor HistoryStore {
         defer { sqlite3_finalize(statement) }
         try bind(filterBindings, to: statement, database: database)
 
-        var matchCount = 0
+        var skippedRow = false
+        var rows: [Int64] = []
         var pageItems: [HistoryItem] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            if Task.isCancelled { break }
-            guard let item = historyItem(from: statement) else { continue }
-            guard item.searchableText.localizedCaseInsensitiveContains(query) else { continue }
-            if matchCount >= safeOffset, pageItems.count < safeLimit {
+        while true {
+            try Task.checkCancellation()
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { break }
+            guard step == SQLITE_ROW else { throw StoreError.sqlite(String(cString: sqlite3_errmsg(database))) }
+            guard let item = historyItem(from: statement) else {
+                skippedRow = true
+                continue
+            }
+            guard query.isEmpty || item.searchableText.localizedCaseInsensitiveContains(query) else { continue }
+            if rows.count >= safeOffset, pageItems.count < safeLimit {
                 pageItems.append(item)
             }
-            matchCount += 1
+            rows.append(sqlite3_column_int64(statement, 5))
+        }
+        if !skippedRow || query.isEmpty {
+            searchCache = (collection, favoriteFilter, query, changes, rows)
         }
         return Page(
             items: pageItems,
-            totalCount: matchCount,
-            hasMore: safeOffset + pageItems.count < matchCount
+            totalCount: rows.count,
+            hasMore: safeOffset + pageItems.count < rows.count
         )
     }
 
@@ -715,7 +747,6 @@ actor HistoryStore {
             UserDefaults.standard.removeObject(forKey: "clipboardHistory")
             UserDefaults.standard.removeObject(forKey: "favoriteHistory")
         }
-        cleanupOrphanedImages(database: database)
         didCheckLegacyMigration = true
         return !legacyItems.isEmpty
     }
@@ -966,24 +997,5 @@ actor HistoryStore {
     private func removeImageFile(named fileName: String?) {
         guard let fileName else { return }
         try? fileManager.removeItem(at: imagesDirectory.appendingPathComponent(fileName))
-    }
-
-    private func cleanupOrphanedImages(database: OpaquePointer) {
-        let referencedFiles = Set(
-            (try? queryItems(
-                "SELECT id, payload, timestamp, is_favorite, favorite_category_id FROM history_items",
-                database: database
-            ))?.compactMap { item in
-                item.imageFileURL.flatMap { URL(string: $0)?.lastPathComponent }
-            } ?? []
-        )
-        guard let existingFiles = try? fileManager.contentsOfDirectory(
-            at: imagesDirectory,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        for fileURL in existingFiles where !referencedFiles.contains(fileURL.lastPathComponent) {
-            try? fileManager.removeItem(at: fileURL)
-        }
     }
 }

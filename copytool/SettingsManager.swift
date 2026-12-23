@@ -54,6 +54,17 @@ struct HotkeyConfiguration: Codable, Sendable {
         return parts.joined(separator: " + ")
     }
 
+    /// 按 macOS 菜单中的顺序显示修饰键。
+    var keySymbols: String {
+        let flags = modifierFlags
+        var symbols = ""
+        if flags.contains(.control) { symbols += "⌃" }
+        if flags.contains(.option) { symbols += "⌥" }
+        if flags.contains(.shift) { symbols += "⇧" }
+        if flags.contains(.command) { symbols += "⌘" }
+        return symbols + keyCodeToCharacter(keyCode)
+    }
+
     /// 获取修饰符标志
     var modifierFlags: NSEvent.ModifierFlags {
         return NSEvent.ModifierFlags(rawValue: modifiers)
