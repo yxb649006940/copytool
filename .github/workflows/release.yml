@@ -3,15 +3,22 @@ name: Release CopyTool
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      intel_only:
+        description: "直接使用 Intel 构建机，仍生成两种架构的安装包"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   package:
-    runs-on: macos-15-intel
+    if: github.ref == 'refs/heads/main' && !inputs.intel_only
+    runs-on: macos-26
     timeout-minutes: 30
-    steps:
+    steps: &package_steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -33,22 +40,35 @@ jobs:
           shasum -a 256 copytool-*.dmg > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: installers
+          name: installers-${{ github.job }}
           path: |
             copytool-*.dmg
             SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
-  release:
+  package-intel:
     needs: package
+    # 分配不到机器时，GitHub 可能把单个作业标记为 cancelled。
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          (inputs.intel_only || needs.package.result == 'failure' || needs.package.result == 'cancelled') }}
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps: *package_steps
+
+  release:
+    needs: [package, package-intel]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          (needs.package.result == 'success' || needs.package-intel.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: installers
+          name: ${{ needs.package.result == 'success' && 'installers-package' || 'installers-package-intel' }}
       - name: Publish both installers together
         env:
           GH_TOKEN: ${{ github.token }}
